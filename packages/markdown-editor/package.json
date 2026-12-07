@@ -1,0 +1,92 @@
+{
+  "name": "@startdoing/markdown-editor",
+  "version": "0.1.0",
+  "description": "Svelte 5 Markdown editor (Carta) with opt-in features, a storage adapter, a shared render/sanitize pipeline and server attachment handlers.",
+  "license": "MIT",
+  "author": "Brian Cao",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chasoft/packages.git",
+    "directory": "packages/markdown-editor"
+  },
+  "homepage": "https://github.com/chasoft/packages/tree/main/packages/markdown-editor#readme",
+  "bugs": "https://github.com/chasoft/packages/issues",
+  "keywords": [
+    "svelte",
+    "svelte5",
+    "markdown",
+    "editor",
+    "carta"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "**/*.css",
+    "**/*.svelte"
+  ],
+  "svelte": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "svelte": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./render": {
+      "types": "./dist/render.d.ts",
+      "default": "./dist/render.js"
+    },
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "node": "./dist/server/index.js",
+      "default": "./dist/server/index.js"
+    },
+    "./server/s3": {
+      "types": "./dist/server/s3.d.ts",
+      "node": "./dist/server/s3.js",
+      "default": "./dist/server/s3.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "svelte-package -i src -o dist",
+    "test": "vitest run",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings=false --threshold error"
+  },
+  "dependencies": {
+    "@cartamd/plugin-attachment": "^4.2.0",
+    "@cartamd/plugin-code": "^4.2.0",
+    "@cartamd/plugin-slash": "^4.2.0",
+    "carta-md": "^4.11.2"
+  },
+  "peerDependencies": {
+    "aws4fetch": "^1.0.20",
+    "svelte": "^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "aws4fetch": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@sveltejs/package": "^2.5.0",
+    "@types/node": "^24.0.0",
+    "aws4fetch": "^1.0.20",
+    "isomorphic-dompurify": "^2.25.0",
+    "jsdom": "^26.1.0",
+    "svelte": "^5.56.0",
+    "svelte-check": "^4.3.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}
