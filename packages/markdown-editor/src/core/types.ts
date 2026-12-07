@@ -46,12 +46,40 @@ export interface EditorLabels {
   write: string
   preview: string
   attachments: string
+  /** Accessible name of the formatting toolbar. */
+  toolbar: string
+  /** Accessible name of the mentions popup. */
+  suggestions: string
 }
 
 export const DEFAULT_LABELS: EditorLabels = {
   write: "Write",
   preview: "Preview",
   attachments: "Attachments",
+  toolbar: "Formatting",
+  suggestions: "Suggestions",
+}
+
+/** Ids of the default toolbar buttons (plus those added by opt-in features). */
+export type ToolbarButtonId =
+  | "heading"
+  | "bold"
+  | "italic"
+  | "strikethrough"
+  | "quote"
+  | "code"
+  | "link"
+  | "bulletedList"
+  | "numberedList"
+  | "taskList"
+  | "attach"
+  | "table"
+  | "sortRows"
+  | "embed"
+
+export interface ToolbarConfig {
+  /** Default toolbar buttons to hide, e.g. `["code", "strikethrough", "taskList"]`. */
+  hide?: readonly ToolbarButtonId[]
 }
 
 /** Default image types for uploads: raster images only (no SVG: it can carry script). */
