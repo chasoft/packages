@@ -1,6 +1,6 @@
 {
   "name": "@startdoing/markdown-editor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Svelte 5 Markdown editor (Carta) with opt-in features, a storage adapter, a shared render/sanitize pipeline and server attachment handlers.",
   "license": "MIT",
   "author": "Brian Cao",

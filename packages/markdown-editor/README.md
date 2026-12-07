@@ -57,7 +57,11 @@ render?: (md) => string | Promise<string> // preferred: the same function that p
 sanitize?: (html) => string              // final HTML of Carta's built-in renderer (use sanitizePolicy)
 embedProviders?: EmbedProvider[]         // default [youtubeEmbed]; build more with pathEmbed()
 accept?: string[]                        // default png, jpeg, webp, gif (never SVG)
-labels?: { write, preview, attachments }
+labels?: { write, preview, attachments, toolbar, suggestions }
+mentions?: { trigger?: "@", search(q), insert(item), label(item) }   // see Mentions
+toolbar?: { hide?: ToolbarButtonId[] }   // e.g. ["code", "strikethrough", "taskList"]
+tabIndents = true                        // false: Tab moves focus (Escape then Tab always does)
+ariaLabel, ariaLabelledby                // name for the textarea when `label` is not used
 onNotice?: ({ kind, message }) => void   // toasts are the app's job
 deferCleanup = true                      // queue deletes/renames until commitAttachmentChanges()
 onblur, aria-describedby, aria-invalid, class
@@ -69,6 +73,22 @@ Methods (`bind:this`): `focus()`, `resize()`, `appendMarkdown(md)`,
 
 With neither `render` nor `sanitize`, Preview shows escaped text. It never renders
 unsanitized HTML.
+
+## Mentions
+
+```ts
+import { foldAccents } from "@startdoing/markdown-editor"
+const mentions = {
+  trigger: "@", // default
+  search: (q: string) => people.filter((p) => foldAccents(p.name).startsWith(foldAccents(q))),
+  insert: (p) => `@${p.name} `, // text that replaces "@query"
+  label: (p) => p.name, // shown in the popup
+}
+```
+
+The trigger must start the text or follow whitespace (so `me@example.com` does not open it).
+ArrowUp/ArrowDown move, Enter or Tab pick, Escape closes. Filtering is yours, so match
+accents however your data needs; `foldAccents` is a small helper for that.
 
 ## Preview = published
 

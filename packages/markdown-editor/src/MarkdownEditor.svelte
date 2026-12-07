@@ -1,4 +1,4 @@
-<script lang="ts">
+<script lang="ts" generics="Item">
   /**
    * App-agnostic Carta Markdown editor. See README.md for the API.
    *
@@ -25,6 +25,8 @@
     type EditorCan,
     type EditorLabels,
     type EditorNotice,
+    type ToolbarButtonId,
+    type ToolbarConfig,
   } from "./core/types.js"
   import {
     classifyAttachmentCategory,
@@ -34,6 +36,7 @@
     renameAttachmentRefInMarkdown,
     replaceAttachmentRefInMarkdown,
   } from "./core/attachment-refs.js"
+  import { findMentionMatch, type MentionConfig } from "./core/mentions.js"
   import { convertClipboardHtmlToMarkdown } from "./core/clipboard-html.js"
   import {
     type EditorLinkMatch,
@@ -135,6 +138,20 @@
     /** Fires when focus leaves the editor (not when moving inside it). */
     onblur?: () => void
     "aria-describedby"?: string
+    /** Accessible name for the textarea when `label` is not used. */
+    ariaLabel?: string
+    /** Id(s) of element(s) that name the textarea; wins over `label`. */
+    ariaLabelledby?: string
+    /** Choose which default toolbar buttons are shown. Default: all. */
+    toolbar?: ToolbarConfig
+    /**
+     * Whether Tab inserts an indent (default `true`). Set `false` so Tab moves focus
+     * (Escape then Tab always does). Read once when the editor mounts. Inside a table
+     * with `tables` on, Tab still moves between cells.
+     */
+    tabIndents?: boolean
+    /** Trigger autocomplete, e.g. `@name`. The app supplies search, insert and label. */
+    mentions?: MentionConfig<Item>
     "aria-invalid"?: "true" | "false" | undefined
     class?: string
   }
@@ -161,6 +178,11 @@
     onAttachmentsChanged,
     onblur,
     "aria-describedby": ariaDescribedBy,
+    ariaLabel,
+    ariaLabelledby,
+    toolbar,
+    tabIndents = true,
+    mentions,
     "aria-invalid": ariaInvalid,
     class: className = "",
   }: Props = $props()
@@ -790,20 +812,23 @@
     onAttachmentsChanged?.()
   }
 
-  function selectEditorTab(next: EditorTab) {
+  function selectEditorTab(next: EditorTab, focusEditor = true) {
     activeTab = next
     editorLinkAction = null
     previewHoverController.dismiss()
     if (next !== "write") {
       closeOverflowMenu()
     }
-    if (next === "write") {
+    if (next === "write" && focusEditor) {
       void tick().then(() => focus())
     }
   }
 
   function handleTabKeydown(event: KeyboardEvent, current: EditorTab) {
-    const order: EditorTab[] = ["write", "preview", "attachments"]
+    // Only tabs that are rendered take part in arrow-key navigation.
+    const order: EditorTab[] = enableAttachmentsTab
+      ? ["write", "preview", "attachments"]
+      : ["write", "preview"]
     const idx = order.indexOf(current)
     let nextIdx = -1
     if (event.key === "ArrowRight") nextIdx = (idx + 1) % order.length
@@ -815,10 +840,13 @@
     event.preventDefault()
     const nextTab = order[nextIdx]
     if (!nextTab) return
-    selectEditorTab(nextTab)
+    // Arrow keys keep focus on the tab (ARIA tabs pattern); only a click moves it into the editor.
+    selectEditorTab(nextTab, false)
     const nextId =
       nextTab === "write" ? writeTabId : nextTab === "preview" ? previewTabId : attachmentsTabId
-    document.getElementById(nextId)?.focus()
+    // Carta moves focus into the textarea when the Write pane is shown again; take it back
+    // once that has run so focus stays on the tab.
+    void tick().then(() => queueMicrotask(() => document.getElementById(nextId)?.focus()))
   }
 
   function cancelPasteUpload() {
@@ -1957,6 +1985,166 @@
     return true
   }
 
+  type MentionState = {
+    start: number
+    query: string
+    items: Item[]
+    active: number
+    left: number
+    top: number
+  }
+  let mentionState = $state.raw<MentionState | null>(null)
+  let mentionEl = $state<HTMLDivElement | null>(null)
+  let mentionSeq = 0
+  const mentionListId = $derived(`${fieldId}-mentions`)
+
+  function closeMentions() {
+    mentionSeq++
+    mentionState = null
+  }
+
+  async function refreshMentions(textarea: HTMLTextAreaElement) {
+    const cfg = mentions
+    if (!cfg || textarea.selectionStart !== textarea.selectionEnd) return closeMentions()
+    const hit = findMentionMatch(textarea.value, textarea.selectionStart, cfg.trigger)
+    if (!hit) return closeMentions()
+    const seq = ++mentionSeq
+    let items: Item[] = []
+    try {
+      items = await cfg.search(hit.query)
+    } catch {}
+    if (seq !== mentionSeq) return
+    if (items.length === 0) {
+      mentionState = null
+      return
+    }
+    const prev = mentionState
+    const same = prev && prev.start === hit.start && prev.query === hit.query
+    let left = 8
+    let top = 8
+    try {
+      const coords = carta?.input?.getCursorXY(hit.start)
+      const box = textarea.getBoundingClientRect()
+      const rowH = carta?.input?.getRowHeight() || 22
+      if (coords) {
+        left = Math.max(8, Math.min(box.left + coords.x - textarea.offsetLeft, window.innerWidth - 248))
+        top = box.top + coords.y - textarea.offsetTop + rowH + 4
+      }
+    } catch {}
+    mentionState = {
+      ...hit,
+      items,
+      active: same ? Math.min(prev.active, items.length - 1) : 0,
+      left,
+      top,
+    }
+  }
+
+  function pickMention(index: number) {
+    const state = mentionState
+    const cfg = mentions
+    const input = carta?.input
+    const item = state?.items[index]
+    if (!state || !cfg || !input || item === undefined) return
+    const textarea = input.textarea
+    const inserted = cfg.insert(item)
+    const text = textarea.value.slice(0, state.start) + inserted + textarea.value.slice(textarea.selectionStart)
+    closeMentions()
+    applyTextareaEdit(input, text, state.start + inserted.length)
+    textarea.focus()
+  }
+
+  const attachTextareaKeys: Attachment<HTMLDivElement> = (node) => {
+    const cfg = mentions
+    let textarea: HTMLTextAreaElement | null = null
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const state = mentionState
+      if (!state || e.isComposing) return
+      const swallow = () => {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        swallow()
+        const n = state.items.length
+        const step = e.key === "ArrowDown" ? 1 : n - 1
+        mentionState = { ...state, active: (state.active + step) % n }
+      } else if (e.key === "Enter" || e.key === "Tab") {
+        swallow()
+        pickMention(state.active)
+      } else if (e.key === "Escape") {
+        swallow()
+        closeMentions()
+      }
+    }
+    const onInput = () => textarea && void refreshMentions(textarea)
+    const onMove = (e: KeyboardEvent | PointerEvent) => {
+      if (e instanceof KeyboardEvent && !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return
+      if (textarea && mentionState) void refreshMentions(textarea)
+    }
+    const onBlur = () => closeMentions()
+
+    const unbind = () => {
+      textarea?.removeEventListener("keydown", onKeyDown, true)
+      textarea?.removeEventListener("input", onInput)
+      textarea?.removeEventListener("keyup", onMove)
+      textarea?.removeEventListener("pointerup", onMove)
+      textarea?.removeEventListener("blur", onBlur)
+      textarea = null
+    }
+    const bind = () => {
+      const next = node.querySelector<HTMLTextAreaElement>(".carta-input textarea")
+      if (next === textarea) return
+      unbind()
+      textarea = next
+      if (!cfg) return
+      textarea?.addEventListener("keydown", onKeyDown, true)
+      textarea?.addEventListener("input", onInput)
+      textarea?.addEventListener("keyup", onMove)
+      textarea?.addEventListener("pointerup", onMove)
+      textarea?.addEventListener("blur", onBlur)
+    }
+
+    const observer = new MutationObserver(bind)
+    bind()
+    observer.observe(node, { childList: true, subtree: true })
+    return () => {
+      observer.disconnect()
+      unbind()
+      closeMentions()
+    }
+  }
+
+  $effect(() => {
+    const el = mentionEl
+    if (!el || typeof el.showPopover !== "function") return
+    const open = mentionState !== null
+    try {
+      if (open) {
+        if (!el.matches(":popover-open")) el.showPopover()
+      } else if (el.matches(":popover-open")) {
+        el.hidePopover()
+      }
+    } catch {}
+  })
+
+  $effect(() => {
+    const active = mentionState ? `${mentionListId}-${mentionState.active}` : null
+    void tick().then(() => {
+      const textarea = rootEl?.querySelector<HTMLTextAreaElement>(".carta-input textarea")
+      if (!textarea) return
+      if (active) {
+        textarea.setAttribute("aria-activedescendant", active)
+        textarea.setAttribute("aria-controls", mentionListId)
+        document.getElementById(active)?.scrollIntoView({ block: "nearest" })
+      } else {
+        textarea.removeAttribute("aria-activedescendant")
+        textarea.removeAttribute("aria-controls")
+      }
+    })
+  })
+
   const attachTableMenu: Attachment<HTMLDivElement> = (node) => {
     if (!f.tables) return
     let textarea: HTMLTextAreaElement | null = null
@@ -2199,6 +2387,7 @@
     // Preview HTML is sanitized below (or comes from the app's `render`).
     const instance = new Carta({
       sanitizer: (html) => html,
+      disableTabCapture: !tabIndents,
       extensions,
     })
 
@@ -2282,7 +2471,9 @@
   let isOverflowMenuOpen = $state(false)
   let overflowMenuPos = $state<{ top: number; right: number } | null>(null)
 
-  const allToolbarIcons = $derived(carta?.icons ?? [])
+  const allToolbarIcons = $derived(
+    (carta?.icons ?? []).filter((icon) => !toolbar?.hide?.includes(icon.id as ToolbarButtonId)),
+  )
   const effectiveVisibleIconCount = $derived(
     visibleIconCount === null
       ? allToolbarIcons.length
@@ -2404,6 +2595,19 @@
     menu.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()
   }
 
+  // While the overflow menu is open, Escape closes only the menu (not a parent dialog).
+  $effect(() => {
+    if (!isOverflowMenuOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      closeOverflowMenu()
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  })
+
   function handleOverflowMenuKeydown(event: KeyboardEvent) {
     if (event.key === "Tab") {
       closeOverflowMenu()
@@ -2430,13 +2634,19 @@
     if (!carta) return
     const id = `${fieldId}-input`
     const described = ariaDescribedBy
+    void ariaLabel
+    void ariaLabelledby
     const invalid = ariaInvalid
     const off = disabled
     void tick().then(() => {
       const textarea = rootEl?.querySelector<HTMLTextAreaElement>(".carta-input textarea")
       if (!textarea) return
       textarea.id = id
-      if (label) textarea.setAttribute("aria-labelledby", `${fieldId}-label`)
+      if (ariaLabelledby) textarea.setAttribute("aria-labelledby", ariaLabelledby)
+      else if (label) textarea.setAttribute("aria-labelledby", `${fieldId}-label`)
+      else textarea.removeAttribute("aria-labelledby")
+      if (ariaLabel) textarea.setAttribute("aria-label", ariaLabel)
+      else textarea.removeAttribute("aria-label")
       if (described) textarea.setAttribute("aria-describedby", described)
       else textarea.removeAttribute("aria-describedby")
       if (invalid) textarea.setAttribute("aria-invalid", invalid)
@@ -2461,6 +2671,7 @@
   {@attach syncHiddenInputResize}
   {@attach attachWriteLinkActions}
   {@attach attachImageSizeMenu}
+  {@attach attachTextareaKeys}
   {@attach attachTableMenu}
   {@attach previewHoverController.attachContainer}
   onpaste={onPaste}
@@ -2566,7 +2777,12 @@
 
           <div class="carta-filler"></div>
 
-          <div bind:this={toolbarRightEl} class="carta-toolbar-right">
+          <div
+            bind:this={toolbarRightEl}
+            class="carta-toolbar-right"
+            role="toolbar"
+            aria-label={text.toolbar}
+          >
             {#if activeTab === "write"}
               {#each visibleToolbarIcons as icon (icon.id)}
                 <button
@@ -2685,6 +2901,36 @@
       ></textarea>
     </div>
   {/if}
+
+  <div
+    bind:this={mentionEl}
+    id={mentionListId}
+    popover="manual"
+    role="listbox"
+    aria-label={text.suggestions}
+    class="markdown-editor__image-menu markdown-editor__mention-menu"
+    data-open={mentionState ? "true" : "false"}
+    style:left={mentionState ? `${mentionState.left}px` : undefined}
+    style:top={mentionState ? `${mentionState.top}px` : undefined}
+  >
+    {#if mentionState && mentions}
+      {#each mentionState.items as item, i (i)}
+        <div
+          id={`${mentionListId}-${i}`}
+          role="option"
+          aria-selected={i === mentionState.active}
+          class="markdown-editor__mention-item"
+          data-active={i === mentionState.active}
+          onmousedown={(e) => {
+            e.preventDefault()
+            pickMention(i)
+          }}
+        >
+          {mentions.label(item)}
+        </div>
+      {/each}
+    {/if}
+  </div>
 
   <div
     bind:this={tableMenuEl}
@@ -3642,6 +3888,28 @@
 
   .markdown-editor__image-menu[data-open="true"] {
     display: flex;
+  }
+
+  .markdown-editor__mention-menu[data-open="true"] {
+    flex-direction: column;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    gap: 0;
+    min-width: 12rem;
+    max-width: min(24rem, calc(100vw - 16px));
+    max-height: 14rem;
+    overflow-y: auto;
+  }
+
+  .markdown-editor__mention-item {
+    padding: 0.35rem 0.6rem;
+    border-radius: 0.4rem;
+    cursor: pointer;
+    font-size: 0.875rem;
+  }
+
+  .markdown-editor__mention-item[data-active="true"] {
+    background: color-mix(in srgb, var(--md-accent, #0969da) 14%, transparent);
   }
 
   .markdown-editor__table-menu-group {
